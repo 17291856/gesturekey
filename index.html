@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GestureKey — your own gestures, learned on your device</title>
+<style>
+:root{--bg:#10141a;--panel:#1a212b;--ink:#f4f7fb;--mute:#9fb0c3;--acc:#ffd23f;--ok:#4cd98a;--bad:#ff6b6b;--line:#2c3746}
+*{box-sizing:border-box}
+body{-webkit-user-select:none;user-select:none;margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+header{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:baseline;flex-wrap:wrap}
+h1{font-size:22px;margin:0}
+header p{margin:0;color:var(--mute);font-size:14px}
+main{display:grid;grid-template-columns:minmax(320px,1.2fr) minmax(300px,1fr);gap:16px;padding:16px;max-width:1200px;margin:auto}
+@media(max-width:820px){main{grid-template-columns:1fr}}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+h2{font-size:15px;margin:0 0 10px;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
+#pad{width:100%;aspect-ratio:4/3;background:#0b0f14;border:2px dashed #3a4a5e;border-radius:12px;touch-action:none;display:block;cursor:crosshair}
+#pad.use{border-color:var(--acc)}
+button{font:inherit;color:var(--ink);background:#26313f;border:1px solid #3a4a5e;border-radius:10px;padding:10px 14px;cursor:pointer;min-height:44px}
+button:hover{background:#2f3d4f}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button.primary{background:var(--acc);color:#1a1a1a;border-color:var(--acc);font-weight:700}
+button.sel{outline:3px solid var(--acc)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+#out{min-height:120px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;border-radius:12px;background:#0b0f14;border:1px solid var(--line);padding:12px}
+#out .big{font-size:clamp(26px,5vw,44px);font-weight:800;line-height:1.15}
+#out .sub{color:var(--mute);margin-top:6px}
+#out.ok .big{color:var(--ok)}#out.bad .big{color:var(--bad)}
+.g{display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px}
+.g.sel{border-color:var(--acc);background:#222c39}
+.g input[type=text]{-webkit-user-select:text;user-select:text;width:100%;background:#0b0f14;color:var(--ink);border:1px solid #3a4a5e;border-radius:8px;padding:8px;font:inherit}
+.g .meta{color:var(--mute);font-size:13px}
+.thumbs{display:flex;gap:4px;margin-top:4px;flex-wrap:wrap}
+.thumbs canvas{width:36px;height:36px;background:#0b0f14;border-radius:6px;border:1px solid var(--line)}
+label{color:var(--mute);font-size:14px}
+input[type=range]{vertical-align:middle}
+#log{max-height:140px;overflow:auto;margin:0;padding-left:18px;color:var(--mute);font-size:14px}
+#loss{width:100%;height:60px;background:#0b0f14;border-radius:8px;border:1px solid var(--line)}
+.note{color:var(--mute);font-size:13px}
+.sr{position:absolute;left:-9999px}
+@media (prefers-reduced-motion:no-preference){#out{transition:border-color .2s}}
+</style>
+</head>
+<body>
+<header>
+  <h1>GestureKey</h1>
+  <p>Teach the app <b>your</b> gestures. A tiny neural network learns them in seconds, on your device. Nothing is uploaded.</p>
+</header>
+<main>
+  <section aria-labelledby="padh">
+    <h2 id="padh">1 · Drawing pad</h2>
+    <div class="row" style="margin:0 0 10px">
+      <button id="mTeach" class="sel" aria-pressed="true">Teach mode</button>
+      <button id="mUse" aria-pressed="false">Use mode</button>
+      <span id="modeHint" class="note">Pick a gesture on the right, then draw it 3–6 times.</span>
+    </div>
+    <canvas id="pad" aria-label="Drawing pad. Draw a gesture with mouse, finger or stylus." role="img"></canvas>
+    <div class="row">
+      <button id="train" class="primary">Train network</button>
+      <button id="eval">Honest test (hold-out)</button>
+      <button id="clearAll">Reset everything</button>
+    </div>
+    <div class="row">
+      <label>Tremor tolerance <input id="tremor" type="range" min="0" max="10" value="4" aria-describedby="tremorHelp"></label>
+      <label>Min confidence <input id="thr" type="range" min="40" max="95" value="70"></label>
+      <label><input id="speak" type="checkbox" checked> Speak aloud</label>
+    </div>
+    <p id="tremorHelp" class="note">Tolerance sets how much shaky-hand noise is added to your examples while training. Higher = more forgiving. Low confidence means the app asks you to retry instead of saying the wrong thing.</p>
+    <canvas id="loss" aria-label="Training loss curve"></canvas>
+    <div id="status" class="note" role="status">No model yet. Add examples, then press Train.</div>
+  </section>
+  <section aria-labelledby="gh">
+    <h2 id="gh">2 · Your gestures</h2>
+    <div id="out" aria-live="polite"><div class="big">—</div><div class="sub">Result appears here in Use mode</div></div>
+    <div id="gestures" style="margin-top:12px"></div>
+    <div class="row">
+      <button id="add">+ Add gesture</button>
+      <button id="export">Export</button>
+      <button id="import">Import</button>
+      <input id="file" type="file" accept="application/json" class="sr" aria-label="Import file">
+    </div>
+    <h2 style="margin-top:16px">History</h2>
+    <ol id="log"></ol>
+  </section>
+</main>
+<script>
+"use strict";
+// ---------- seeded RNG ----------
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function gauss(r){let u=0,v=0;while(!u)u=r();v=r();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v)}
+
+// ---------- features ----------
+const N=32;
+function pathLen(p){let L=0;for(let i=1;i<p.length;i++)L+=Math.hypot(p[i].x-p[i-1].x,p[i].y-p[i-1].y);return L}
+function resample(p,n=N){
+  const L=pathLen(p);if(L<1e-6)return null;
+  const step=L/(n-1);const out=[{x:p[0].x,y:p[0].y}];let acc=0;let prev=p[0];
+  for(let i=1;i<p.length;i++){
+    let cur=p[i];let d=Math.hypot(cur.x-prev.x,cur.y-prev.y);
+    while(acc+d>=step&&d>0){const t=(step-acc)/d;const q={x:prev.x+t*(cur.x-prev.x),y:prev.y+t*(cur.y-prev.y)};out.push(q);prev=q;d=Math.hypot(cur.x-prev.x,cur.y-prev.y);acc=0}
+    acc+=d;prev=cur;
+  }
+  while(out.length<n)out.push({x:p[p.length-1].x,y:p[p.length-1].y});
+  return out.slice(0,n);
+}
+function normalize(p){
+  let cx=0,cy=0;p.forEach(q=>{cx+=q.x;cy+=q.y});cx/=p.length;cy/=p.length;
+  let minx=1e9,maxx=-1e9,miny=1e9,maxy=-1e9;p.forEach(q=>{minx=Math.min(minx,q.x);maxx=Math.max(maxx,q.x);miny=Math.min(miny,q.y);maxy=Math.max(maxy,q.y)});
+  const s=Math.max(maxx-minx,maxy-miny,1e-6);
+  return p.map(q=>({x:(q.x-cx)/s,y:(q.y-cy)/s}));
+}
+function features(stroke){
+  const r=resample(stroke);if(!r)return null;
+  const p=normalize(r);const f=[];
+  p.forEach(q=>{f.push(q.x*2,q.y*2)});
+  for(let i=1;i<p.length-1;i++){
+    const a1=Math.atan2(p[i].y-p[i-1].y,p[i].x-p[i-1].x),a2=Math.atan2(p[i+1].y-p[i].y,p[i+1].x-p[i].x);
+    let d=a2-a1;while(d>Math.PI)d-=2*Math.PI;while(d<-Math.PI)d+=2*Math.PI;f.push(d/Math.PI);
+  }
+  return f;
+}
+const D=N*2+(N-2);
+
+// ---------- augmentation (tremor simulation) ----------
+function augment(stroke,tremor,rng){
+  const p=resample(stroke,48);const n=p.length;
+  const size=Math.max(1e-6,Math.max(...p.map(q=>q.x))-Math.min(...p.map(q=>q.x)),Math.max(...p.map(q=>q.y))-Math.min(...p.map(q=>q.y)));
+  const th=gauss(rng)*0.07*(0.5+tremor/10),sx=1+gauss(rng)*0.07,sy=1+gauss(rng)*0.07;
+  const cx=p.reduce((a,q)=>a+q.x,0)/n,cy=p.reduce((a,q)=>a+q.y,0)/n;
+  const sig=tremor*0.006*size, f1=2+rng()*4,ph1=rng()*6.28,ph2=rng()*6.28,amp=tremor*0.012*size;
+  const cs=Math.cos(th),sn=Math.sin(th);
+  let out=p.map((q,i)=>{
+    let x=(q.x-cx)*sx,y=(q.y-cy)*sy;const rx=x*cs-y*sn,ry=x*sn+y*cs;
+    const w=Math.sin(i/n*f1*6.28+ph1)*amp;const w2=Math.cos(i/n*f1*6.28+ph2)*amp;
+    return{x:rx+w+gauss(rng)*sig,y:ry+w2+gauss(rng)*sig};
+  });
+  const a=Math.floor(rng()*n*0.06),b=n-Math.floor(rng()*n*0.06);
+  out=out.slice(a,Math.max(a+8,b));
+  return out;
+}
+
+// ---------- tiny MLP ----------
+class MLP{
+  constructor(d,h,k,seed=1){this.d=d;this.h=h;this.k=k;const r=mulberry32(seed);
+    const xi=(a,b)=>Math.sqrt(6/(a+b));
+    this.W1=Float64Array.from({length:d*h},()=>(r()*2-1)*xi(d,h));this.b1=new Float64Array(h);
+    this.W2=Float64Array.from({length:h*k},()=>(r()*2-1)*xi(h,k));this.b2=new Float64Array(k);}
+  forward(x){const {d,h,k}=this;const a=new Float64Array(h);
+    for(let j=0;j<h;j++){let s=this.b1[j];for(let i=0;i<d;i++)s+=x[i]*this.W1[i*h+j];a[j]=Math.tanh(s)}
+    const z=new Float64Array(k);let m=-1e9;
+    for(let c=0;c<k;c++){let s=this.b2[c];for(let j=0;j<h;j++)s+=a[j]*this.W2[j*k+c];z[c]=s;if(s>m)m=s}
+    let sum=0;for(let c=0;c<k;c++){z[c]=Math.exp(z[c]-m);sum+=z[c]}for(let c=0;c<k;c++)z[c]/=sum;
+    return{a,p:z};}
+  train(X,Y,epochs=250,lr=0.02,l2=1e-4,onEpoch){
+    const {d,h,k}=this;const n=X.length;const losses=[];
+    const P=[this.W1,this.b1,this.W2,this.b2];const M=P.map(a=>new Float64Array(a.length)),V=P.map(a=>new Float64Array(a.length));let t=0;
+    for(let e=0;e<epochs;e++){
+      const G=P.map(a=>new Float64Array(a.length));let loss=0;
+      for(let s=0;s<n;s++){const {a,p}=this.forward(X[s]);loss-=Math.log(p[Y[s]]+1e-12);
+        const dz=Float64Array.from(p);dz[Y[s]]-=1;
+        const da=new Float64Array(h);
+        for(let j=0;j<h;j++){let g=0;for(let c=0;c<k;c++){G[2][j*k+c]+=a[j]*dz[c];g+=this.W2[j*k+c]*dz[c]}da[j]=g*(1-a[j]*a[j])}
+        for(let c=0;c<k;c++)G[3][c]+=dz[c];
+        for(let j=0;j<h;j++){G[1][j]+=da[j];for(let i=0;i<d;i++)G[0][i*h+j]+=X[s][i]*da[j]}
+      }
+      t++;
+      for(let q=0;q<4;q++){const g=G[q],w=P[q];for(let i=0;i<g.length;i++){const gi=g[i]/n+(q%2===0?l2*w[i]:0);
+        M[q][i]=0.9*M[q][i]+0.1*gi;V[q][i]=0.999*V[q][i]+0.001*gi*gi;
+        w[i]-=lr*(M[q][i]/(1-Math.pow(0.9,t)))/(Math.sqrt(V[q][i]/(1-Math.pow(0.999,t)))+1e-8);}}
+      losses.push(loss/n);if(onEpoch&&e%10===0)onEpoch(e,loss/n);
+    }
+    return losses;}
+  toJSON(){return{d:this.d,h:this.h,k:this.k,W1:Array.from(this.W1),b1:Array.from(this.b1),W2:Array.from(this.W2),b2:Array.from(this.b2)}}
+  static from(o){const m=new MLP(o.d,o.h,o.k);m.W1=Float64Array.from(o.W1);m.b1=Float64Array.from(o.b1);m.W2=Float64Array.from(o.W2);m.b2=Float64Array.from(o.b2);return m}
+}
+
+// ---------- app state ----------
+const DEFAULTS=[["Water","I need water, please."],["Help","I need help."],["Yes","Yes."],["No","No."],["Thanks","Thank you."]];
+let state={gestures:DEFAULTS.map(([n,t])=>({name:n,text:t,examples:[]})),sel:0};
+let model=null,mode="teach",lastLosses=[];
+const $=id=>document.getElementById(id);
+const pad=$("pad"),ctx=pad.getContext("2d");
+function save(){try{localStorage.setItem("gesturekey.v1",JSON.stringify({g:state.gestures,m:model&&model.toJSON()}))}catch(e){}}
+function load(){try{const s=JSON.parse(localStorage.getItem("gesturekey.v1")||"null");if(s&&s.g){state.gestures=s.g;if(s.m)model=MLP.from(s.m)}}catch(e){}}
+function sizePad(){const r=pad.getBoundingClientRect();pad.width=Math.round(r.width*devicePixelRatio);pad.height=Math.round(r.height*devicePixelRatio);ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);redraw()}
+let cur=null,shown=null;
+function redraw(){const r=pad.getBoundingClientRect();ctx.clearRect(0,0,r.width,r.height);
+  const s=cur||shown;if(!s||s.length<2)return;ctx.lineWidth=6;ctx.lineCap="round";ctx.lineJoin="round";ctx.strokeStyle=mode==="use"?"#ffd23f":"#7cc4ff";ctx.beginPath();ctx.moveTo(s[0].x,s[0].y);s.forEach(q=>ctx.lineTo(q.x,q.y));ctx.stroke();
+  ctx.fillStyle="#4cd98a";ctx.beginPath();ctx.arc(s[0].x,s[0].y,7,0,6.3);ctx.fill();}
+function pos(e){const r=pad.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}}
+pad.addEventListener("pointerdown",e=>{e.preventDefault();pad.setPointerCapture(e.pointerId);cur=[pos(e)];shown=null;redraw()});
+pad.addEventListener("pointermove",e=>{if(!cur)return;cur.push(pos(e));redraw()});
+function endStroke(){if(!cur)return;const s=cur;cur=null;shown=s;redraw();
+  if(s.length<6||pathLen(s)<40){setOut("Too short","Draw a longer stroke","bad");return}
+  if(mode==="teach")addExample(s);else recognize(s)}
+pad.addEventListener("pointerup",endStroke);pad.addEventListener("pointercancel",endStroke);
+
+function thumb(c,s){const x=c.getContext("2d");c.width=c.height=72;x.clearRect(0,0,72,72);const p=normalize(resample(s));x.strokeStyle="#7cc4ff";x.lineWidth=3;x.lineCap="round";x.beginPath();p.forEach((q,i)=>{const X=36+q.x*56,Y=36+q.y*56;i?x.lineTo(X,Y):x.moveTo(X,Y)});x.stroke();x.fillStyle="#4cd98a";x.beginPath();x.arc(36+p[0].x*56,36+p[0].y*56,4,0,6.3);x.fill()}
+function renderGestures(){const box=$("gestures");box.innerHTML="";
+  state.gestures.forEach((g,i)=>{const d=document.createElement("div");d.className="g"+(i===state.sel?" sel":"");
+    const left=document.createElement("div");
+    const nm=document.createElement("input");nm.type="text";nm.value=g.name;nm.setAttribute("aria-label","Gesture name");nm.oninput=()=>{g.name=nm.value;save()};
+    const tx=document.createElement("input");tx.type="text";tx.value=g.text;tx.style.marginTop="6px";tx.setAttribute("aria-label","Phrase to speak for "+g.name);tx.oninput=()=>{g.text=tx.value;save()};
+    const meta=document.createElement("div");meta.className="meta";meta.textContent=g.examples.length+" example"+(g.examples.length===1?"":"s")+(g.examples.length<3?" (add at least 3)":"");
+    const th=document.createElement("div");th.className="thumbs";g.examples.forEach((s,j)=>{const c=document.createElement("canvas");c.title="Example "+(j+1)+" (click to delete)";c.onclick=()=>{g.examples.splice(j,1);model=null;renderGestures();save()};th.appendChild(c);thumb(c,s)});
+    left.append(nm,tx,meta,th);
+    const right=document.createElement("div");right.style.display="flex";right.style.flexDirection="column";right.style.gap="6px";
+    const pick=document.createElement("button");pick.textContent=i===state.sel?"Selected":"Teach this";pick.onclick=()=>{state.sel=i;setMode("teach");renderGestures()};pick.setAttribute("data-teach",g.name);
+    const del=document.createElement("button");del.textContent="Delete";del.onclick=()=>{if(state.gestures.length>2){state.gestures.splice(i,1);state.sel=0;model=null;renderGestures();save()}};
+    right.append(pick,del);d.append(left,right);box.appendChild(d)});}
+function setOut(big,sub,cls){const o=$("out");o.className=cls||"";o.innerHTML="";const a=document.createElement("div");a.className="big";a.textContent=big;const b=document.createElement("div");b.className="sub";b.textContent=sub;o.append(a,b)}
+function setMode(m){mode=m;$("mTeach").classList.toggle("sel",m==="teach");$("mUse").classList.toggle("sel",m==="use");$("mTeach").setAttribute("aria-pressed",m==="teach");$("mUse").setAttribute("aria-pressed",m==="use");pad.classList.toggle("use",m==="use");
+  $("modeHint").textContent=m==="teach"?"Teaching “"+(state.gestures[state.sel]||{}).name+"”. Draw it 3–6 times.":"Draw any trained gesture. The app speaks the matching phrase.";shown=null;redraw()}
+function addExample(s){const g=state.gestures[state.sel];g.examples.push(s.map(q=>({x:q.x,y:q.y})));model=null;renderGestures();setOut("Saved","Example "+g.examples.length+" for “"+g.name+"”","ok");save()}
+
+// ---------- synthetic "none of the above" class (open-set rejection) ----------
+function junkStroke(rng){
+  const m=5+Math.floor(rng()*5);const v=[];for(let i=0;i<m;i++)v.push({x:rng()*200,y:rng()*200});
+  const out=[];for(let i=0;i<m-1;i++)for(let t=0;t<12;t++)out.push({x:v[i].x+(v[i+1].x-v[i].x)*t/12+gauss(rng)*2,y:v[i].y+(v[i+1].y-v[i].y)*t/12+gauss(rng)*2});
+  return out;}
+// ---------- training ----------
+function buildSet(gestures,tremor,seed,perEx=40){
+  const rng=mulberry32(seed);const X=[],Y=[];
+  gestures.forEach((g,c)=>g.examples.forEach(s=>{const f0=features(s);if(f0){X.push(f0);Y.push(c)}
+    for(let k=0;k<perEx;k++){const f=features(augment(s,tremor,rng));if(f){X.push(f);Y.push(c)}}}));
+  const K=gestures.length;for(let k=0;k<Math.max(60,K*25);k++){const f=features(junkStroke(rng));if(f){X.push(f);Y.push(K)}}
+  return{X,Y};
+}
+function trainModel(gestures,tremor,seed=7,epochs=220){
+  const {X,Y}=buildSet(gestures,tremor,seed);const m=new MLP(D,40,gestures.length+1,seed);
+  const losses=m.train(X,Y,epochs,0.02,1e-4);return{m,losses,n:X.length};
+}
+function drawLoss(l){const c=$("loss");c.width=c.clientWidth*devicePixelRatio;c.height=c.clientHeight*devicePixelRatio;const x=c.getContext("2d");x.clearRect(0,0,c.width,c.height);if(!l.length)return;
+  const mx=Math.max(...l);x.strokeStyle="#ffd23f";x.lineWidth=2*devicePixelRatio;x.beginPath();l.forEach((v,i)=>{const X=i/(l.length-1)*c.width,Y=c.height-(v/mx)*(c.height-6)-3;i?x.lineTo(X,Y):x.moveTo(X,Y)});x.stroke()}
+function ready(){const bad=state.gestures.filter(g=>g.examples.length<2);if(bad.length){$("status").textContent="Each gesture needs at least 2 examples (3+ recommended). Missing: "+bad.map(g=>g.name).join(", ");return false}return true}
+$("train").onclick=()=>{if(!ready())return;$("status").textContent="Training…";setTimeout(()=>{const t0=performance.now();const r=trainModel(state.gestures,+$("tremor").value);model=r.m;lastLosses=r.losses;drawLoss(r.losses);
+  $("status").textContent="Trained on "+r.n+" samples ("+state.gestures.length+" gestures) in "+Math.round(performance.now()-t0)+" ms. Final loss "+r.losses[r.losses.length-1].toFixed(3)+". Switch to Use mode.";save();setMode("use")},20)};
+$("eval").onclick=()=>{ // leave-one-out per gesture: train without that example, test on it
+  const gs=state.gestures;if(gs.some(g=>g.examples.length<3)){$("status").textContent="Honest test needs 3+ examples per gesture (one is held out).";return}
+  $("status").textContent="Running hold-out test…";setTimeout(()=>{let ok=0,tot=0;const rounds=3;
+    for(let r=0;r<rounds;r++){const held=gs.map(g=>g.examples.length-1-r);
+      const tr=gs.map((g,i)=>({examples:g.examples.filter((_,j)=>j!==held[i])}));
+      const m=trainModel(tr,+$("tremor").value,11+r,160).m;
+      gs.forEach((g,c)=>{const f=features(g.examples[held[c]]);const p=m.forward(f).p;let b=0;p.forEach((v,i)=>{if(v>p[b])b=i});tot++;if(b===c)ok++})}
+    $("status").textContent="Hold-out accuracy: "+ok+"/"+tot+" ("+Math.round(100*ok/tot)+"%) — each test stroke was never seen in training.";window.__holdout={ok,tot}},20)};
+
+// ---------- recognition ----------
+let lastSpoken=0;
+function recognize(s){if(!model||model.k!==state.gestures.length+1){setOut("Train first","Press “Train network”","bad");return}
+  const f=features(s);const p=model.forward(f).p;const idx=[...p.keys()].sort((a,b)=>p[b]-p[a]);const top=idx[0],sec=idx[1];const thr=+$("thr").value/100;
+  const K=state.gestures.length;const conf=p[top];window.__last={top:top===K?'(none)':state.gestures[top].name,conf};
+  if(top!==K&&conf>=thr&&conf-p[sec]>=0.25){const g=state.gestures[top];setOut(g.text,g.name+" · "+Math.round(conf*100)+"% sure","ok");
+    const li=document.createElement("li");li.textContent=new Date().toLocaleTimeString()+" — "+g.text;$("log").prepend(li);
+    if($("speak").checked&&"speechSynthesis"in window){try{speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(g.text))}catch(e){}}}
+  else setOut("Not sure — try again",top===K?"That did not look like any of your gestures. Nothing was spoken.":"Best guess “"+state.gestures[top].name+"” was only "+Math.round(conf*100)+"%. Nothing was spoken.","bad");}
+
+// ---------- misc UI ----------
+$("mTeach").onclick=()=>setMode("teach");$("mUse").onclick=()=>setMode("use");
+$("add").onclick=()=>{state.gestures.push({name:"Gesture "+(state.gestures.length+1),text:"",examples:[]});state.sel=state.gestures.length-1;model=null;renderGestures();setMode("teach");save()};
+$("clearAll").onclick=()=>{try{localStorage.removeItem("gesturekey.v1")}catch(e){}state.gestures=DEFAULTS.map(([n,t])=>({name:n,text:t,examples:[]}));state.sel=0;model=null;lastLosses=[];drawLoss([]);renderGestures();setMode("teach");setOut("—","Reset")};
+$("export").onclick=()=>{const b=new Blob([JSON.stringify({g:state.gestures,m:model&&model.toJSON()})],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="gesturekey.json";a.click()};
+$("import").onclick=()=>$("file").click();
+$("file").onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{const s=JSON.parse(t);state.gestures=s.g;model=s.m?MLP.from(s.m):null;state.sel=0;renderGestures();setMode("teach");save()}).catch(()=>setOut("Import failed","Not a GestureKey file","bad"))};
+window.addEventListener("resize",sizePad);
+window.GK={features,augment,MLP,trainModel,state:()=>state,resample,normalize};
+load();renderGestures();sizePad();setMode("teach");
+</script>
+</body>
+</html>
